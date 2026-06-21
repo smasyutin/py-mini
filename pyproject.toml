@@ -1,7 +1,7 @@
 [project]
-name = "coding-agent"
+name = "py-mini"
 version = "0.1.0"
-description = "Add your description here"
+description = "pydantic-stack based swe-agent-mini"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
