@@ -40,7 +40,7 @@ from pydantic_ai.providers.openai import OpenAIProvider
 current_session: ContextVar[PromptSession] = ContextVar("current_session")
 
 template_env = Environment(
-    loader=FileSystemLoader("."),
+    loader=FileSystemLoader(Path(__file__).parent.parent / "config"),
     enable_async=True,
 )
 
@@ -183,9 +183,9 @@ async def bash_tool(ctx: RunContext, request: BashRequest) -> ToolReturn:
     return ToolReturn(return_value=result.returncode, content=content)
 
 
-async def main():
+async def amain():
     session = PromptSession(message="> ")
-    with current_session.set(session), patch_stdout():
+    with current_session.set(session), patch_stdout():  # ty:ignore[invalid-context-manager]
         history = []
         task = await session.prompt_async(multiline=True)
         prompt = await system_template.render_async(
@@ -212,6 +212,8 @@ async def main():
 
         print(usage)
 
+def main():
+    asyncio.run(amain())
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
