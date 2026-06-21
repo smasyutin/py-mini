@@ -1,3 +1,4 @@
+import genai_prices
 from pydantic_settings import (
     BaseSettings,
     SettingsConfigDict,
@@ -26,6 +27,7 @@ from pydantic_ai import (
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
+
 class AgentSettings(BaseModel):
     system_template: str
     task_template: str
@@ -39,9 +41,12 @@ class ModelSerrings(BaseModel):
 
 
 _home_config = Path("~/.config/py-mini").expanduser()
-_config_base_path = _home_config if _home_config.exists() else Path(__file__).parent.parent
+_config_base_path = (
+    _home_config if _home_config.exists() else Path(__file__).parent.parent
+)
 
 _config_file = _config_base_path / "config" / "py-mini.yaml"
+
 
 class PyMiniSettings(BaseSettings):
     agent: AgentSettings
@@ -164,7 +169,11 @@ async def amain(cwd: Path):
         usage = RunUsage()
 
         def session_toolbar():
-            return f"▲ {usage.input_tokens} (△ {100 * usage.cache_read_tokens / usage.input_tokens:.2f}%) ▼ {usage.output_tokens} (▽ {100 * usage.cache_write_tokens / usage.output_tokens:.2f}%)"
+            price = genai_prices.calc_price(
+                usage=usage, model_ref=settings.model.name.split("/")[-1]
+            )
+
+            return f"▲ {usage.input_tokens} (△ {100 * usage.cache_read_tokens / usage.input_tokens:.2f}%) ▼ {usage.output_tokens} (▽ {100 * usage.cache_write_tokens / usage.output_tokens:.2f}%) ${price.total_price:.2f}"
 
         while True:
             result = await coder.run(
