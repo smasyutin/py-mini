@@ -1,3 +1,5 @@
+from pydantic_ai.settings import ThinkingLevel
+from pydantic_ai.capabilities import Thinking
 import genai_prices
 from pydantic_settings import (
     BaseSettings,
@@ -36,6 +38,7 @@ class AgentSettings(BaseModel):
 
 class ModelSerrings(BaseModel):
     name: str = "gpt-oss:120b"
+    thinking_level: ThinkingLevel = "medium"
     base_url: str | None = "http://localhost:11434/v1"
     api_key: str | None = None
 
@@ -93,6 +96,7 @@ coder = Agent[Any, CommandRequest](
     instructions=system_template.render(),
     model=_default_model,
     output_type=CommandRequest,
+    capabilities=[Thinking(effort=settings.model.thinking_level)],
 )
 
 
