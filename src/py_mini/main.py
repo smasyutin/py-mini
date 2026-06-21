@@ -1,3 +1,10 @@
+from pydantic_settings import (
+    BaseSettings,
+    SettingsConfigDict,
+    PydanticBaseSettingsSource,
+    YamlConfigSettingsSource,
+)
+import argparse
 import asyncio
 import contextlib
 import os
@@ -7,7 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader, Template
 from prompt_toolkit import PromptSession
 from prompt_toolkit import print_formatted_text as print
 from prompt_toolkit.patch_stdout import patch_stdout
@@ -19,19 +26,49 @@ from pydantic_ai import (
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
-template_env = Environment(
-    loader=FileSystemLoader(Path(__file__).parent.parent / "config"),
-    enable_async=True,
-)
+class AgentSettings(BaseModel):
+    system_template: str
+    task_template: str
+    output_template: str
 
-system_template = template_env.get_template("system.md")
-task_template = template_env.get_template("task.md")
-output_template = template_env.get_template("output.md")
 
+class ModelSerrings(BaseModel):
+    name: str = "gpt-oss:120b"
+    base_url: str | None = "http://localhost:11434/v1"
+    api_key: str | None = None
+
+
+_home_config = Path("~/.config/py-mini").expanduser()
+_config_base_path = _home_config if _home_config.exists() else Path(__file__).parent.parent
+
+_config_file = _config_base_path / "config" / "py-mini.yaml"
+
+class PyMiniSettings(BaseSettings):
+    agent: AgentSettings
+    model: ModelSerrings
+
+    model_config = SettingsConfigDict(yaml_file=_config_file)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (YamlConfigSettingsSource(settings_cls),)
+
+
+settings = PyMiniSettings()  # ty:ignore[missing-argument]
 
 _default_model = OpenAIChatModel(
-    model_name="gpt-oss:120b",
-    provider=OpenAIProvider(base_url="http://localhost:11434/v1"),
+    model_name=settings.model.name,
+    provider=OpenAIProvider(
+        base_url=settings.model.base_url,
+        api_key=settings.model.api_key,
+    ),
 )
 
 
@@ -41,6 +78,10 @@ class CommandRequest(BaseModel):
     )
     command: str = Field(description="bash command to execute")
 
+
+system_template = Template(settings.agent.system_template)
+task_template = Template(settings.agent.task_template)
+output_template = Template(settings.agent.output_template)
 
 coder = Agent[Any, CommandRequest](
     name="Pydatic Coder",
@@ -52,6 +93,7 @@ coder = Agent[Any, CommandRequest](
 
 async def _bash(
     command: str,
+    cwd: Path,
     env: dict,
     timeout: int,
 ) -> subprocess.CompletedProcess:
@@ -62,7 +104,7 @@ async def _bash(
     # create_subprocess_shell accepts Popen kwargs like start_new_session
     process = await asyncio.create_subprocess_shell(
         command,
-        cwd=os.getcwdb(),
+        cwd=cwd,
         env=os.environ | env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -106,12 +148,15 @@ async def _bash(
     )
 
 
-async def amain():
+async def amain(cwd: Path):
+    if not cwd.exists():
+        raise ValueError(f"{cwd} does not exists")
+
     session = PromptSession(message="> ")
     with patch_stdout():
         history = []
         task = await session.prompt_async(multiline=True)
-        prompt = await task_template.render_async(
+        prompt = task_template.render(
             {"task": task.strip()} | platform.uname()._asdict(),
         )
         print(prompt)
@@ -130,6 +175,10 @@ async def amain():
             request = result.output
 
             if "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT" in request.command:
+                print(f"""{request.reasoning_text}
+
+{request.command}
+""")
                 break
 
             history = result.all_messages()
@@ -139,6 +188,7 @@ async def amain():
 {request.command}
 
 Press Enter or correction comment: """,
+                multiline=False,
                 bottom_toolbar=session_toolbar,
             )
 
@@ -148,6 +198,7 @@ Press Enter or correction comment: """,
 
             response = await _bash(
                 command=request.command,
+                cwd=cwd,
                 env={},
                 timeout=60,
             )
@@ -156,7 +207,7 @@ Press Enter or correction comment: """,
             print(response.returncode, response.stdout, response.stderr)
             print("-" * 80)
 
-            prompt = await output_template.render_async(
+            prompt = output_template.render(
                 {
                     "returncode": response.returncode,
                     "stdout": response.stdout,
@@ -168,8 +219,17 @@ Press Enter or correction comment: """,
 
 
 def main():
+    parser = argparse.ArgumentParser(
+        prog="py-mini",
+        description="simple coding CLI based on mini-swe-agent principals",
+    )
+    parser.add_argument("-cwd", default=str(Path.cwd()))
+    args = parser.parse_args()
     try:
-        asyncio.run(amain())
+        asyncio.run(amain(cwd=Path(args.cwd)))
+    except ValueError as e:
+        print(e)
+        exit(1)
     except KeyboardInterrupt:
         print("interrupted")
         exit(0)
