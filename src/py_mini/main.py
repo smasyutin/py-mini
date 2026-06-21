@@ -1,43 +1,23 @@
-from contextvars import ContextVar
-import contextvars
-from prompt_toolkit.patch_stdout import patch_stdout
-from prompt_toolkit import PromptSession
+import asyncio
+import contextlib
+import os
 import platform
-from pydantic_ai.capabilities import HandleDeferredToolCalls
-from jinja2 import Environment, FileSystemLoader
-import os
-import asyncio
-import subprocess
-from http import HTTPStatus
-from pathlib import Path
-from typing import Any
-from prompt_toolkit import print_formatted_text as print
-
-
-import asyncio
-import os
 import signal
 import subprocess
+from pathlib import Path
+from typing import Any
 
+from jinja2 import Environment, FileSystemLoader
+from prompt_toolkit import PromptSession
+from prompt_toolkit import print_formatted_text as print
+from prompt_toolkit.patch_stdout import patch_stdout
 from pydantic import BaseModel, Field
 from pydantic_ai import (
     Agent,
     RunUsage,
-    ToolOutput,
-    DeferredToolRequests,
-    DeferredToolResults,
-    AgentRunResult,
-    CallDeferred,
-    ToolReturn,
-    RunContext,
-    ToolDenied,
-    ToolApproved,
-    ApprovalRequired,
 )
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
-
-current_session: ContextVar[PromptSession] = ContextVar("current_session")
 
 template_env = Environment(
     loader=FileSystemLoader(Path(__file__).parent.parent / "config"),
@@ -45,6 +25,7 @@ template_env = Environment(
 )
 
 system_template = template_env.get_template("system.md")
+task_template = template_env.get_template("task.md")
 output_template = template_env.get_template("output.md")
 
 
@@ -54,57 +35,29 @@ _default_model = OpenAIChatModel(
 )
 
 
-class BashRequest(BaseModel):
+class CommandRequest(BaseModel):
     reasoning_text: str = Field(
         description="reasoning text that explains your analysis and plan"
     )
     command: str = Field(description="bash command to execute")
 
 
-async def approve(request: BashRequest) -> ToolApproved | ToolDenied:
-    session = current_session.get()
-    user_text = await session.prompt_async(
-        f"""{request.reasoning_text}
-
-{request.command}
-
-Press Enter or correction comment: """,
-        multiline=False,
-    )
-
-    if user_text.strip() in ("", "y", "yes"):
-        return ToolApproved()
-
-    return ToolDenied(message=user_text)
-
-
-async def handle_deferred(
-    _: RunContext[None], requests: DeferredToolRequests
-) -> DeferredToolResults:
-    return requests.build_results(
-        approvals={
-            call.tool_call_id: await approve(
-                requests.metadata[call.tool_call_id]["request"]
-            )
-            for call in requests.approvals
-        }
-    )
-
-
-coder = Agent[Any, str](
+coder = Agent[Any, CommandRequest](
     name="Pydatic Coder",
-    instructions="""
-You are an experienced software engineer and unix shell power user.
-""",
+    instructions=system_template.render(),
     model=_default_model,
-    capabilities=[HandleDeferredToolCalls(handler=handle_deferred)],
+    output_type=CommandRequest,
 )
 
 
-async def _bash(command: str, timeout: int = 60) -> subprocess.CompletedProcess:
-    env = {}
-
-    """Like subprocess.run, but async and kills the whole process group on timeout so no children are orphaned."""
+async def _bash(
+    command: str,
+    env: dict,
+    timeout: int,
+) -> subprocess.CompletedProcess:
+    """Like subprocess.run, but async and
+    kills the whole process group on timeout
+    so no children are orphaned."""
 
     # create_subprocess_shell accepts Popen kwargs like start_new_session
     process = await asyncio.create_subprocess_shell(
@@ -126,18 +79,14 @@ async def _bash(command: str, timeout: int = 60) -> subprocess.CompletedProcess:
         # asyncio subprocesses return bytes; we must decode them manually
         stdout = stdout_bytes.decode("utf-8", errors="replace") if stdout_bytes else ""
 
-    except (asyncio.TimeoutError, asyncio.CancelledError):
+    except TimeoutError, asyncio.CancelledError:
         # Kill the process (and its group on POSIX)
         if os.name == "posix":
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass  # Process might have just exited
         else:
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 process.kill()
-            except ProcessLookupError:
-                pass
 
         # Drain the remaining output
         stdout_bytes, _ = await process.communicate()
@@ -157,63 +106,74 @@ async def _bash(command: str, timeout: int = 60) -> subprocess.CompletedProcess:
     )
 
 
-@coder.tool(
-    description="Execute bash command",
-)
-async def bash_tool(ctx: RunContext, request: BashRequest) -> ToolReturn:
-    if not ctx.tool_call_approved:
-        raise ApprovalRequired(metadata={"request": request})
-
-    result = await _bash(request.command)
-
-    print("-" * 80)
-    print(result.returncode)
-    print(result.stderr)
-    print(result.stdout)
-    print("-" * 80)
-
-    content = await output_template.render_async(
-        {
-            "returncode": result.returncode,
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-        }
-    )
-
-    return ToolReturn(return_value=result.returncode, content=content)
-
-
 async def amain():
     session = PromptSession(message="> ")
-    with current_session.set(session), patch_stdout():  # ty:ignore[invalid-context-manager]
+    with patch_stdout():
         history = []
         task = await session.prompt_async(multiline=True)
-        prompt = await system_template.render_async(
+        prompt = await task_template.render_async(
             {"task": task.strip()} | platform.uname()._asdict(),
         )
-
         print(prompt)
 
         usage = RunUsage()
+
+        def session_toolbar():
+            return f"▲ {usage.input_tokens} (△ {100 * usage.cache_read_tokens / usage.input_tokens:.2f}%) ▼ {usage.output_tokens} (▽ {100 * usage.cache_write_tokens / usage.output_tokens:.2f}%)"
+
         while True:
             result = await coder.run(
-                prompt.strip(),
+                prompt,
                 message_history=history,
                 usage=usage,
             )
-            history = result.all_messages()
+            request = result.output
 
-            print(result.output)
-
-            if "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT" in result.output:
+            if "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT" in request.command:
                 break
 
-            prompt = await session.prompt_async(multiline=False)
+            history = result.all_messages()
+            prompt = await session.prompt_async(
+                f"""{request.reasoning_text}
+
+{request.command}
+
+Press Enter or correction comment: """,
+                bottom_toolbar=session_toolbar,
+            )
+
+            if prompt not in ("", "y", "yes"):
+                # user wants to correct
+                continue
+
+            response = await _bash(
+                command=request.command,
+                env={},
+                timeout=60,
+            )
+
+            print("-" * 80)
+            print(response.returncode, response.stdout, response.stderr)
+            print("-" * 80)
+
+            prompt = await output_template.render_async(
+                {
+                    "returncode": response.returncode,
+                    "stdout": response.stdout,
+                    "stderr": response.stderr,
+                }
+            )
 
         print(usage)
 
+
 def main():
-    asyncio.run(amain())
+    try:
+        asyncio.run(amain())
+    except KeyboardInterrupt:
+        print("interrupted")
+        exit(0)
+
 
 if __name__ == "__main__":
     main()
