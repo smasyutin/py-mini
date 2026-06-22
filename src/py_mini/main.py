@@ -1,3 +1,4 @@
+import datetime
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ThinkingLevel
 from pydantic_ai.capabilities import Thinking
@@ -174,6 +175,8 @@ async def amain(cwd: Path):
         print(prompt)
 
         usage = RunUsage()
+        step = 0
+        start_ts = datetime.datetime.now()
 
         def session_toolbar():
             try:
@@ -184,7 +187,9 @@ async def amain(cwd: Path):
                 # if model_ref not found
                 total_price = -1.0
 
-            return f"▲ {usage.input_tokens} (△ {100 * usage.cache_read_tokens / usage.input_tokens:.2f}%) ▼ {usage.output_tokens} (▽ {100 * usage.cache_write_tokens / usage.output_tokens:.2f}%) ${total_price:.2f}"
+            duration = datetime.datetime.now() - start_ts
+
+            return f"{step:02d} ▲ {usage.input_tokens} (△ {100 * usage.cache_read_tokens / usage.input_tokens:.2f}%) ▼ {usage.output_tokens} (▽ {100 * usage.cache_write_tokens / usage.output_tokens:.2f}%) ⏱ {duration} ${total_price:.2f}"
 
         while True:
             result = await coder.run(
@@ -194,20 +199,12 @@ async def amain(cwd: Path):
             )
             request = result.output
 
+            print(request.reasoning_text, "\n\n", request.command)
             if "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT" in request.command:
-                print(f"""{request.reasoning_text}
-
-{request.command}
-""")
                 break
 
             history = result.all_messages()
-            prompt = await session.prompt_async(
-                f"""{request.reasoning_text}
-
-{request.command}
-
-Press Enter or correction comment: """,
+            prompt = await session.prompt_async("Press Enter or correction comment: ",
                 multiline=False,
                 bottom_toolbar=session_toolbar,
             )
@@ -234,6 +231,9 @@ Press Enter or correction comment: """,
                     "stderr": response.stderr,
                 }
             )
+
+            step += 1
+            start_ts = datetime.datetime.now()
 
         print(usage)
 
