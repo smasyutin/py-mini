@@ -31,7 +31,7 @@ agent:
     6. Test edge cases to ensure your fix is robust
     7. Format, lint, type check your code
     8. Submit your changes
-    9. Finish your work with the only one final command: `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`.
+    9. Finish your work with the only one final command: `{{stop_command}}`.
 
     ## Coding ladder
 
@@ -103,6 +103,8 @@ agent:
     {{stdout | tojson}}
     {%- if stderr %}<errors>
     {{stderr | tojson}}{% endif -%}
+
+  stop_command: echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT
 
 model:
   name: gpt-oss:120b

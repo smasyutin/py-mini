@@ -36,13 +36,14 @@ class AgentSettings(BaseModel):
     system_template: str
     task_template: str
     output_template: str
+    stop_command: str = "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
 
 
 class ModelSerrings(BaseModel):
-    name: str = "gpt-oss:120b"
+    name: str = "gpt-5.4-mini"
     thinking_level: ThinkingLevel = "medium"
-    base_url: str | None = "http://localhost:11434/v1"
-    api_key: str | None = None
+    base_url: str | None = None
+    api_key: str = "doesntmatter"
 
 
 _home_config = Path("~/.config/py-mini").expanduser()
@@ -78,7 +79,7 @@ class CommandRequest(BaseModel):
     command: str = Field(description="bash command to execute")
 
 
-def init() -> tuple[Agent[Any, CommandRequest], str, Template, Template]:
+def init() -> tuple[Agent[Any, CommandRequest], str, Template, Template, str]:
     settings = PyMiniSettings()  # ty:ignore[missing-argument]
 
     task_template = Template(settings.agent.task_template)
@@ -99,8 +100,10 @@ def init() -> tuple[Agent[Any, CommandRequest], str, Template, Template]:
         capabilities=[Thinking(effort=settings.model.thinking_level)],
     )
     model_ref = settings.model.name.split("/")[-1]
+    stop_command = settings.agent.stop_command
 
-    return (agent, model_ref, task_template, output_template)
+    return (agent, model_ref, task_template, output_template, stop_command)
+
 
 async def _bash(
     command: str,
@@ -163,14 +166,18 @@ async def amain(cwd: Path):
     if not cwd.exists():
         raise ValueError(f"{cwd} does not exists")
 
-    (coder, model_ref, task_template, output_template) = init()
+    (coder, model_ref, task_template, output_template, stop_command) = init()
 
     session = PromptSession(message="> ")
     with patch_stdout():
         history = []
         task = await session.prompt_async(multiline=True)
         prompt = task_template.render(
-            {"task": task.strip()} | platform.uname()._asdict(),
+            {
+                "task": task.strip(),
+                "stop_command": stop_command,
+            }
+            | platform.uname()._asdict(),
         )
         print(prompt)
 
@@ -199,12 +206,13 @@ async def amain(cwd: Path):
             )
             request = result.output
 
-            print(request.reasoning_text, "\n\n", request.command)
-            if "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT" in request.command:
+            print(request.reasoning_text, "\n\n", request.command, "\n\n")
+            if stop_command in request.command:
                 break
 
             history = result.all_messages()
-            prompt = await session.prompt_async("Press Enter or correction comment: ",
+            prompt = await session.prompt_async(
+                "Press 'Enter' to continue or provide correction: ",
                 multiline=False,
                 bottom_toolbar=session_toolbar,
             )
@@ -239,20 +247,14 @@ async def amain(cwd: Path):
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        prog="py-mini",
-        description="simple coding CLI based on mini-swe-agent principals",
-    )
-    parser.add_argument("-cwd", default=str(Path.cwd()))
-    args = parser.parse_args()
     try:
-        asyncio.run(amain(cwd=Path(args.cwd)))
-    except ValueError as e:
-        print(e)
-        exit(1)
+        asyncio.run(amain(cwd=Path.cwd()))
     except KeyboardInterrupt:
         print("interrupted")
         exit(0)
+    except Exception as e:
+        print(e)
+        exit(1)
 
 
 if __name__ == "__main__":
