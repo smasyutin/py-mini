@@ -164,8 +164,10 @@ async def amain(cwd: Path):
     if not cwd.exists():
         raise ValueError(f"{cwd} does not exists")
 
+    line_width = 88
     (coder, model_ref, task_template, output_template, stop_command) = init()
 
+    print("Please provide the task:")
     session = PromptSession(message="> ")
     with patch_stdout():
         history = []
@@ -177,7 +179,7 @@ async def amain(cwd: Path):
             }
             | platform.uname()._asdict(),
         )
-        print(prompt)
+        print("-" * line_width)
 
         usage = RunUsage()
         step = 0
@@ -233,9 +235,9 @@ async def amain(cwd: Path):
                 timeout=60,
             )
 
-            print("-" * 80)
+            print("-" * line_width)
             print(response.returncode, response.stdout, response.stderr)
-            print("-" * 80)
+            print("-" * line_width)
 
             prompt = output_template.render(
                 {
