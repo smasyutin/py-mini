@@ -1,3 +1,4 @@
+from pydantic_ai.models import Model
 from pydantic_ai.settings import ThinkingLevel
 from pydantic_ai.capabilities import Thinking
 import genai_prices
@@ -69,17 +70,6 @@ class PyMiniSettings(BaseSettings):
         return (YamlConfigSettingsSource(settings_cls),)
 
 
-settings = PyMiniSettings()  # ty:ignore[missing-argument]
-
-_default_model = OpenAIChatModel(
-    model_name=settings.model.name,
-    provider=OpenAIProvider(
-        base_url=settings.model.base_url,
-        api_key=settings.model.api_key,
-    ),
-)
-
-
 class CommandRequest(BaseModel):
     reasoning_text: str = Field(
         description="reasoning text that explains your analysis and plan"
@@ -87,18 +77,29 @@ class CommandRequest(BaseModel):
     command: str = Field(description="bash command to execute")
 
 
-system_template = Template(settings.agent.system_template)
-task_template = Template(settings.agent.task_template)
-output_template = Template(settings.agent.output_template)
+def init() -> tuple[Agent[Any, CommandRequest], str, Template, Template]:
+    settings = PyMiniSettings()  # ty:ignore[missing-argument]
 
-coder = Agent[Any, CommandRequest](
-    name="Pydatic Coder",
-    instructions=system_template.render(),
-    model=_default_model,
-    output_type=CommandRequest,
-    capabilities=[Thinking(effort=settings.model.thinking_level)],
-)
+    task_template = Template(settings.agent.task_template)
+    output_template = Template(settings.agent.output_template)
 
+    system_template = Template(settings.agent.system_template)
+    agent = Agent[Any, CommandRequest](
+        name="Pydatic Coder",
+        instructions=system_template.render(),
+        model=OpenAIChatModel(
+            model_name=settings.model.name,
+            provider=OpenAIProvider(
+                base_url=settings.model.base_url,
+                api_key=settings.model.api_key,
+            ),
+        ),
+        output_type=CommandRequest,
+        capabilities=[Thinking(effort=settings.model.thinking_level)],
+    )
+    model_ref = settings.model.name.split("/")[-1]
+
+    return (agent, model_ref, task_template, output_template)
 
 async def _bash(
     command: str,
@@ -161,6 +162,8 @@ async def amain(cwd: Path):
     if not cwd.exists():
         raise ValueError(f"{cwd} does not exists")
 
+    (coder, model_ref, task_template, output_template) = init()
+
     session = PromptSession(message="> ")
     with patch_stdout():
         history = []
@@ -173,11 +176,15 @@ async def amain(cwd: Path):
         usage = RunUsage()
 
         def session_toolbar():
-            price = genai_prices.calc_price(
-                usage=usage, model_ref=settings.model.name.split("/")[-1]
-            )
+            try:
+                total_price = genai_prices.calc_price(
+                    usage=usage, model_ref=model_ref
+                ).total_price
+            except:
+                # if model_ref not found
+                total_price = -1.0
 
-            return f"▲ {usage.input_tokens} (△ {100 * usage.cache_read_tokens / usage.input_tokens:.2f}%) ▼ {usage.output_tokens} (▽ {100 * usage.cache_write_tokens / usage.output_tokens:.2f}%) ${price.total_price:.2f}"
+            return f"▲ {usage.input_tokens} (△ {100 * usage.cache_read_tokens / usage.input_tokens:.2f}%) ▼ {usage.output_tokens} (▽ {100 * usage.cache_write_tokens / usage.output_tokens:.2f}%) ${total_price:.2f}"
 
         while True:
             result = await coder.run(
