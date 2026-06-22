@@ -1,17 +1,6 @@
-import datetime
-from pydantic_ai.models import Model
-from pydantic_ai.settings import ThinkingLevel
-from pydantic_ai.capabilities import Thinking
-import genai_prices
-from pydantic_settings import (
-    BaseSettings,
-    SettingsConfigDict,
-    PydanticBaseSettingsSource,
-    YamlConfigSettingsSource,
-)
-import argparse
 import asyncio
 import contextlib
+import datetime
 import os
 import platform
 import signal
@@ -19,7 +8,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from jinja2 import Environment, FileSystemLoader, Template
+import genai_prices
+from jinja2 import Template
 from prompt_toolkit import PromptSession
 from prompt_toolkit import print_formatted_text as print
 from prompt_toolkit.patch_stdout import patch_stdout
@@ -28,8 +18,16 @@ from pydantic_ai import (
     Agent,
     RunUsage,
 )
+from pydantic_ai.capabilities import Thinking
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
+from pydantic_ai.settings import ThinkingLevel
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+    YamlConfigSettingsSource,
+)
 
 
 class AgentSettings(BaseModel):
@@ -190,13 +188,20 @@ async def amain(cwd: Path):
                 total_price = genai_prices.calc_price(
                     usage=usage, model_ref=model_ref
                 ).total_price
-            except:
+            except Exception:
                 # if model_ref not found
                 total_price = -1.0
 
             duration = datetime.datetime.now() - start_ts
 
-            return f"{step:02d} ▲ {usage.input_tokens} (△ {100 * usage.cache_read_tokens / usage.input_tokens:.2f}%) ▼ {usage.output_tokens} (▽ {100 * usage.cache_write_tokens / usage.output_tokens:.2f}%) ⏱ {duration} ${total_price:.2f}"
+            return (
+                f"{model_ref} "
+                f"▲ {usage.input_tokens} "
+                f"(△ {100 * usage.cache_read_tokens / usage.input_tokens:.2f}%) "
+                f"▼ {usage.output_tokens} "
+                f"(▽ {100 * usage.cache_write_tokens / usage.output_tokens:.2f}%) "
+                f"${total_price:.2f} ⏱ {duration} ↷{step:02d}"
+            )
 
         while True:
             result = await coder.run(
@@ -206,7 +211,7 @@ async def amain(cwd: Path):
             )
             request = result.output
 
-            print(request.reasoning_text, "\n\n", request.command, "\n\n")
+            print(request.reasoning_text, "\n\n", request.command, "\n")
             if stop_command in request.command:
                 break
 
