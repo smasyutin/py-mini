@@ -5,15 +5,16 @@ import os
 import platform
 import signal
 import subprocess
+import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, TypedDict
 
 import genai_prices
 from jinja2 import Template
 from prompt_toolkit import PromptSession
 from prompt_toolkit import print_formatted_text as print
 from prompt_toolkit.patch_stdout import patch_stdout
-from pydantic import BaseModel, Field
+from pydantic import Field
 from pydantic_ai import (
     Agent,
     RunUsage,
@@ -21,84 +22,46 @@ from pydantic_ai import (
 from pydantic_ai.capabilities import Thinking
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
-from pydantic_ai.settings import ThinkingLevel
-from pydantic_settings import (
-    BaseSettings,
-    PydanticBaseSettingsSource,
-    SettingsConfigDict,
-    YamlConfigSettingsSource,
-)
 
 
-class AgentSettings(BaseModel):
-    system_template: str
-    task_template: str
-    output_template: str
-    stop_command: str = "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
-
-
-class ModelSerrings(BaseModel):
-    name: str = "gpt-5.4-mini"
-    thinking_level: ThinkingLevel = "medium"
-    base_url: str | None = None
-    api_key: str = "doesntmatter"
-
-
-_home_config = Path("~/.config/py-mini").expanduser()
-_config_base_path = (
-    _home_config if _home_config.exists() else Path(__file__).parent.parent
-)
-
-_config_file = _config_base_path / "config" / "py-mini.yaml"
-
-
-class PyMiniSettings(BaseSettings):
-    agent: AgentSettings
-    model: ModelSerrings
-
-    model_config = SettingsConfigDict(yaml_file=_config_file)
-
-    @classmethod
-    def settings_customise_sources(
-        cls,
-        settings_cls: type[BaseSettings],
-        init_settings: PydanticBaseSettingsSource,
-        env_settings: PydanticBaseSettingsSource,
-        dotenv_settings: PydanticBaseSettingsSource,
-        file_secret_settings: PydanticBaseSettingsSource,
-    ) -> tuple[PydanticBaseSettingsSource, ...]:
-        return (YamlConfigSettingsSource(settings_cls),)
-
-
-class CommandRequest(BaseModel):
-    reasoning_text: str = Field(
-        description="reasoning text that explains your analysis and plan"
-    )
-    command: str = Field(description="bash command to execute")
+class CommandRequest(TypedDict):
+    reasoning_text: Annotated[
+        str, Field(description="reasoning text that explains your analysis and plan")
+    ]
+    command: Annotated[str, Field(description="bash command to execute")]
 
 
 def init() -> tuple[Agent[Any, CommandRequest], str, Template, Template, str]:
-    settings = PyMiniSettings()  # ty:ignore[missing-argument]
+    _config_file = Path("~/.config/py-mini/config/py-mini.toml").expanduser()
+    if not _config_file.exists():
+        _config_file = Path(__file__).parent.parent / "config" / "py-mini.toml"
 
-    task_template = Template(settings.agent.task_template)
-    output_template = Template(settings.agent.output_template)
+    with open(_config_file, "rb") as f:
+        settings = tomllib.load(f)
 
-    system_template = Template(settings.agent.system_template)
+    agent_settings = settings["agent"]
+
+    task_template = Template(agent_settings["task_template"])
+    output_template = Template(agent_settings["output_template"])
+    system_template = Template(agent_settings["system_template"])
+
+    model_settings = settings["model"]
+
     agent = Agent[Any, CommandRequest](
         name="Pydatic Coder",
         instructions=system_template.render(),
         model=OpenAIChatModel(
-            model_name=settings.model.name,
+            model_name=model_settings["name"],
             provider=OpenAIProvider(
-                base_url=settings.model.base_url,
-                api_key=settings.model.api_key,
+                base_url=model_settings["base_url"],
+                api_key=model_settings["api_key"],
             ),
         ),
         output_type=CommandRequest,
-        capabilities=[Thinking(effort=settings.model.thinking_level)],
+        capabilities=[Thinking(effort=model_settings["thinking_level"])],
     )
-    model_ref = settings.model.name.split("/")[-1]
-    stop_command = settings.agent.stop_command
+    model_ref = model_settings["name"].split("/")[-1]
+    stop_command = agent_settings["stop_command"]
 
     return (agent, model_ref, task_template, output_template, stop_command)
 
@@ -213,8 +176,8 @@ async def amain(cwd: Path):
             )
             request = result.output
 
-            print(request.reasoning_text, "\n\n", request.command, "\n")
-            if stop_command in request.command:
+            print(request["reasoning_text"], "\n\n", request["command"], "\n")
+            if stop_command in request["command"]:
                 break
 
             history = result.all_messages()
@@ -229,7 +192,7 @@ async def amain(cwd: Path):
                 continue
 
             response = await _bash(
-                command=request.command,
+                command=request["command"],
                 cwd=cwd,
                 env={},
                 timeout=60,
