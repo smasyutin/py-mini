@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Annotated, Any, TypedDict
 
 import genai_prices
+from halo import Halo
 from jinja2 import Template
-from prompt_toolkit import PromptSession
-from prompt_toolkit import print_formatted_text as print
+from prompt_toolkit import PromptSession, print_formatted_text
 from prompt_toolkit.patch_stdout import patch_stdout
 from pydantic import Field
 from pydantic_ai import (
@@ -130,7 +130,7 @@ async def amain(cwd: Path):
     line_width = 88
     (coder, model_ref, task_template, output_template, stop_command) = init()
 
-    print("Please provide the task:")
+    print_formatted_text("Please provide the task:")
     session = PromptSession(message="> ")
     with patch_stdout():
         history = []
@@ -142,7 +142,7 @@ async def amain(cwd: Path):
             }
             | platform.uname()._asdict(),
         )
-        print("-" * line_width)
+        print_formatted_text("-" * line_width)
 
         usage = RunUsage()
         step = 0
@@ -169,14 +169,23 @@ async def amain(cwd: Path):
             )
 
         while True:
-            result = await coder.run(
-                prompt,
-                message_history=history,
-                usage=usage,
-            )
+            step += 1
+            start_ts = datetime.datetime.now()
+            with Halo(
+                text="Thinking",
+                spinner="dots12",
+            ):
+                result = await coder.run(
+                    prompt,
+                    message_history=history,
+                    usage=usage,
+                )
+
             request = result.output
 
-            print(request["reasoning_text"], "\n\n", request["command"], "\n")
+            print_formatted_text(
+                request["reasoning_text"], "\n\n", request["command"], "\n"
+            )
             if stop_command in request["command"]:
                 break
 
@@ -198,8 +207,8 @@ async def amain(cwd: Path):
                 timeout=60,
             )
 
-            print("-" * line_width)
-            print(
+            print_formatted_text("-" * line_width)
+            print_formatted_text(
                 "↪",
                 response.returncode,
                 "\n",
@@ -207,9 +216,9 @@ async def amain(cwd: Path):
             )
 
             if response.stderr:
-                print("❌", response.stderr)
+                print_formatted_text("❌", response.stderr)
 
-            print("-" * line_width)
+            print_formatted_text("-" * line_width)
 
             prompt = output_template.render(
                 {
@@ -219,10 +228,7 @@ async def amain(cwd: Path):
                 }
             )
 
-            step += 1
-            start_ts = datetime.datetime.now()
-
-        print(usage)
+        print_formatted_text(session_toolbar())
 
 
 def main():
