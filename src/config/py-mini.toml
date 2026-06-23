@@ -110,7 +110,7 @@ output_template = """
 stop_command = "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
 
 [model]
-name = "gpt-oss:120b"
+name = "gemma-4-26B-A4B-qat"
 thinking_level = "medium"
 base_url = "http://localhost:11434/v1"
 api_key = "doesntmatter"

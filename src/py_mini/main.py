@@ -199,7 +199,16 @@ async def amain(cwd: Path):
             )
 
             print("-" * line_width)
-            print(response.returncode, response.stdout, response.stderr)
+            print(
+                "↪",
+                response.returncode,
+                "\n",
+                response.stdout,
+            )
+
+            if response.stderr:
+                print("❌", response.stderr)
+
             print("-" * line_width)
 
             prompt = output_template.render(
