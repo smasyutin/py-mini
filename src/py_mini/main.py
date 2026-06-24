@@ -173,7 +173,7 @@ async def amain(cwd: Path):
             start_ts = datetime.datetime.now()
             with Halo(
                 text="Thinking",
-                spinner="dots12",
+                spinner="bouncingBall",
             ):
                 result = await coder.run(
                     prompt,
