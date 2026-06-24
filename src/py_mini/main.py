@@ -12,7 +12,7 @@ from typing import Annotated, Any, TypedDict
 import genai_prices
 from halo import Halo
 from jinja2 import Template
-from prompt_toolkit import PromptSession, print_formatted_text
+from prompt_toolkit import HTML, PromptSession, print_formatted_text
 from prompt_toolkit.patch_stdout import patch_stdout
 from pydantic import Field
 from pydantic_ai import (
@@ -130,6 +130,9 @@ async def amain(cwd: Path):
     line_width = 88
     (coder, model_ref, task_template, output_template, stop_command) = init()
 
+    def _horizontal_line():
+        print_formatted_text(HTML(f"<ansigray>{'-' * line_width}</ansigray>"))
+
     print_formatted_text("Please provide the task:")
     session = PromptSession(message="> ")
     with patch_stdout():
@@ -142,7 +145,7 @@ async def amain(cwd: Path):
             }
             | platform.uname()._asdict(),
         )
-        print_formatted_text("-" * line_width)
+        _horizontal_line()
 
         usage = RunUsage()
         step = 0
@@ -172,7 +175,7 @@ async def amain(cwd: Path):
             step += 1
             start_ts = datetime.datetime.now()
             with Halo(
-                text="Thinking",
+                text="Thinking...",
                 spinner="bouncingBall",
             ):
                 result = await coder.run(
@@ -207,18 +210,19 @@ async def amain(cwd: Path):
                 timeout=60,
             )
 
-            print_formatted_text("-" * line_width)
-            print_formatted_text(
-                "↪",
-                response.returncode,
-                "\n",
-                response.stdout,
-            )
+            _horizontal_line()
 
+            print_formatted_text(response.stdout)
             if response.stderr:
-                print_formatted_text("❌", response.stderr)
+                print_formatted_text(HTML(f"<ansired>{response.stderr}</ansired>"))
 
-            print_formatted_text("-" * line_width)
+            return_code_string = f"<b>exit code: {response.returncode}</b>"
+            if response.returncode != 0:
+                return_code_string = f"<ansired>{return_code_string}</ansired>"
+
+            print_formatted_text(HTML(return_code_string))
+
+            _horizontal_line()
 
             prompt = output_template.render(
                 {
