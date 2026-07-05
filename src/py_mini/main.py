@@ -13,6 +13,7 @@ import genai_prices
 from halo import Halo
 from jinja2 import Template
 from prompt_toolkit import PromptSession, print_formatted_text
+from prompt_toolkit.history import FileHistory
 from prompt_toolkit.patch_stdout import patch_stdout
 from pydantic import Field
 from pydantic_ai import (
@@ -31,8 +32,18 @@ class CommandRequest(TypedDict):
     command: Annotated[str, Field(description="bash command to execute")]
 
 
-def init() -> tuple[Agent[Any, CommandRequest], str, Template, Template, str]:
-    _config_file = Path("~/.config/py-mini/config/py-mini.toml").expanduser()
+root_config_path = Path("~/.config/py-mini/")
+
+
+def init() -> tuple[
+    Agent[Any, CommandRequest],
+    str,
+    Template,
+    Template,
+    str,
+    Path,
+]:
+    _config_file = (root_config_path / "config" / "py-mini.toml").expanduser()
     if not _config_file.exists():
         _config_file = Path(__file__).parent.parent / "config" / "py-mini.toml"
 
@@ -63,7 +74,16 @@ def init() -> tuple[Agent[Any, CommandRequest], str, Template, Template, str]:
     model_ref = model_settings["name"].split("/")[-1]
     stop_command = agent_settings["stop_command"]
 
-    return (agent, model_ref, task_template, output_template, stop_command)
+    history_file = (root_config_path / "history").expanduser()
+
+    return (
+        agent,
+        model_ref,
+        task_template,
+        output_template,
+        stop_command,
+        history_file,
+    )
 
 
 async def _bash(
@@ -128,10 +148,15 @@ async def amain(cwd: Path):
         raise ValueError(f"{cwd} does not exists")
 
     line_width = 88
-    (coder, model_ref, task_template, output_template, stop_command) = init()
+    (coder, model_ref, task_template, output_template, stop_command, history_file) = (
+        init()
+    )
 
     print_formatted_text("Please provide the task:")
-    session = PromptSession(message="> ")
+    session = PromptSession(
+        message="> ",
+        history=FileHistory(filename=history_file),
+    )
     with patch_stdout():
         history = []
         task = await session.prompt_async(multiline=True)
