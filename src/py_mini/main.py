@@ -6,6 +6,7 @@ import platform
 import signal
 import subprocess
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, TypedDict
 
@@ -35,14 +36,17 @@ class CommandRequest(TypedDict):
 root_config_path = Path("~/.config/py-mini/")
 
 
-def init() -> tuple[
-    Agent[Any, CommandRequest],
-    str,
-    Template,
-    Template,
-    str,
-    Path,
-]:
+@dataclass
+class RuntimeConfig:
+    agent: Agent[Any, CommandRequest]
+    model_ref: str
+    task_template: Template
+    output_template: Template
+    stop_command: str
+    history_file: Path
+
+
+def init() -> RuntimeConfig:
     _config_file = (root_config_path / "config" / "py-mini.toml").expanduser()
     if not _config_file.exists():
         _config_file = Path(__file__).parent.parent / "config" / "py-mini.toml"
@@ -76,13 +80,13 @@ def init() -> tuple[
 
     history_file = (root_config_path / "history").expanduser()
 
-    return (
-        agent,
-        model_ref,
-        task_template,
-        output_template,
-        stop_command,
-        history_file,
+    return RuntimeConfig(
+        agent=agent,
+        model_ref=model_ref,
+        task_template=task_template,
+        output_template=output_template,
+        stop_command=stop_command,
+        history_file=history_file,
     )
 
 
@@ -148,9 +152,7 @@ async def amain(cwd: Path):
         raise ValueError(f"{cwd} does not exists")
 
     line_width = 88
-    (coder, model_ref, task_template, output_template, stop_command, history_file) = (
-        init()
-    )
+    runtime_config = init()
 
     def _horizontal_line():
         print_formatted_text(HTML(f"<ansigray>{'-' * line_width}</ansigray>"))
@@ -158,15 +160,15 @@ async def amain(cwd: Path):
     print_formatted_text("Please provide the task:")
     session = PromptSession(
         message="> ",
-        history=FileHistory(filename=history_file),
+        history=FileHistory(filename=runtime_config.history_file),
     )
     with patch_stdout():
         history = []
         task = await session.prompt_async(multiline=True)
-        prompt = task_template.render(
+        prompt = runtime_config.task_template.render(
             {
                 "task": task.strip(),
-                "stop_command": stop_command,
+                "stop_command": runtime_config.stop_command,
             }
             | platform.uname()._asdict(),
         )
@@ -179,7 +181,7 @@ async def amain(cwd: Path):
         def session_toolbar():
             try:
                 total_price = genai_prices.calc_price(
-                    usage=usage, model_ref=model_ref
+                    usage=usage, model_ref=runtime_config.model_ref
                 ).total_price
             except Exception:
                 # if model_ref not found
@@ -188,7 +190,7 @@ async def amain(cwd: Path):
             duration = datetime.datetime.now() - start_ts
 
             return (
-                f"{model_ref} "
+                f"{runtime_config.model_ref} "
                 f"▲ {usage.input_tokens} "
                 f"(△ {100 * usage.cache_read_tokens / usage.input_tokens:.2f}%) "
                 f"▼ {usage.output_tokens} "
@@ -203,7 +205,7 @@ async def amain(cwd: Path):
                 text="Thinking...",
                 spinner="bouncingBall",
             ):
-                result = await coder.run(
+                result = await runtime_config.agent.run(
                     prompt,
                     message_history=history,
                     usage=usage,
@@ -214,7 +216,7 @@ async def amain(cwd: Path):
             print_formatted_text(
                 request["reasoning_text"], "\n\n", request["command"], "\n"
             )
-            if stop_command in request["command"]:
+            if runtime_config.stop_command in request["command"]:
                 break
 
             history = result.all_messages()
@@ -249,7 +251,7 @@ async def amain(cwd: Path):
 
             _horizontal_line()
 
-            prompt = output_template.render(
+            prompt = runtime_config.output_template.render(
                 {
                     "returncode": response.returncode,
                     "stdout": response.stdout,
