@@ -3,6 +3,7 @@ import contextlib
 import datetime
 import os
 import platform
+import shutil
 import signal
 import subprocess
 import tomllib
@@ -28,12 +29,28 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 class CommandRequest(TypedDict):
     reasoning_text: Annotated[
-        str, Field(description="reasoning text that explains your analysis and plan")
+        str,
+        Field(
+            description="reasoning text that explains your analysis and plan"
+        ),
     ]
     command: Annotated[str, Field(description="bash command to execute")]
 
 
 root_config_path = Path("~/.config/py-mini/")
+
+DEFAULT_BASH_ENV: dict[str, str] = {
+    "NO_COLOR": "1",
+    "CLICOLOR": "0",
+    "PAGER": "cat",
+    "GIT_PAGER": "cat",
+    "BAT_PAGER": "cat",
+    "GIT_TERMINAL_PROMPT": "0",
+}
+
+
+def discover_tools(configured_tools: list[str]) -> list[str]:
+    return [name for name in configured_tools if shutil.which(name)]
 
 
 @dataclass
@@ -44,6 +61,7 @@ class RuntimeConfig:
     output_template: Template
     stop_command: str
     history_file: Path
+    available_tools: list[str]
 
 
 def init() -> RuntimeConfig:
@@ -79,6 +97,9 @@ def init() -> RuntimeConfig:
     stop_command = agent_settings["stop_command"]
 
     history_file = (root_config_path / "history").expanduser()
+    available_tools = discover_tools(
+        settings.get("tools", {}).get("discover", [])
+    )
 
     return RuntimeConfig(
         agent=agent,
@@ -87,13 +108,14 @@ def init() -> RuntimeConfig:
         output_template=output_template,
         stop_command=stop_command,
         history_file=history_file,
+        available_tools=available_tools,
     )
 
 
 async def _bash(
     command: str,
     cwd: Path,
-    env: dict,
+    env: dict[str, str],
     timeout: int,
 ) -> subprocess.CompletedProcess:
     """Like subprocess.run, but async and
@@ -105,6 +127,7 @@ async def _bash(
         command,
         cwd=cwd,
         env=os.environ | env,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         start_new_session=os.name == "posix",
@@ -118,7 +141,11 @@ async def _bash(
         )
 
         # asyncio subprocesses return bytes; we must decode them manually
-        stdout = stdout_bytes.decode("utf-8", errors="replace") if stdout_bytes else ""
+        stdout = (
+            stdout_bytes.decode("utf-8", errors="replace")
+            if stdout_bytes
+            else ""
+        )
 
     except TimeoutError, asyncio.CancelledError:
         # Kill the process (and its group on POSIX)
@@ -131,7 +158,11 @@ async def _bash(
 
         # Drain the remaining output
         stdout_bytes, _ = await process.communicate()
-        stdout = stdout_bytes.decode("utf-8", errors="replace") if stdout_bytes else ""
+        stdout = (
+            stdout_bytes.decode("utf-8", errors="replace")
+            if stdout_bytes
+            else ""
+        )
 
         return subprocess.CompletedProcess(
             command,
@@ -169,6 +200,7 @@ async def amain(cwd: Path):
             {
                 "task": task.strip(),
                 "stop_command": runtime_config.stop_command,
+                "available_tools": runtime_config.available_tools,
             }
             | platform.uname()._asdict(),
         )
@@ -233,15 +265,17 @@ async def amain(cwd: Path):
             response = await _bash(
                 command=request["command"],
                 cwd=cwd,
-                env={},
-                timeout=60,
+                env=DEFAULT_BASH_ENV,
+                timeout=600,
             )
 
             _horizontal_line()
 
             print_formatted_text(response.stdout)
             if response.stderr:
-                print_formatted_text(HTML(f"<ansired>{response.stderr}</ansired>"))
+                print_formatted_text(
+                    HTML(f"<ansired>{response.stderr}</ansired>")
+                )
 
             return_code_string = f"<b>exit code: {response.returncode}</b>"
             if response.returncode != 0:

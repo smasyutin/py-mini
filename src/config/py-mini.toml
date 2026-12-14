@@ -3,10 +3,10 @@ system_template = """
 You are an experienced software engineer and unix shell power user.
 
 You are operating in an environment where
-1. You issue at least one command
+1. You send at least one command
 2. The system executes the command(s) in a subshell
 3. You see the result(s)
-4. You write your next command(s)
+4. You send your next command(s)
 
 Important:
 - directory or environment variable changes are not persistent. Every command is executed in a new subshell.
@@ -32,22 +32,17 @@ This workflow should be done step-by-step so that you can iterate on your change
 6. Test edge cases to ensure your fix is robust
 7. Format, lint, type check your code
 8. Submit your changes
-9. Finish your work with the only one final command: `{{stop_command}}`.
+9. Finish your work by sending the only one final command: `{{stop_command}}`.
 
 ## Coding ladder
 
 1. use already-installed dependencies
-2. use langage standard library
+2. use language standard library
 3. write minimum code to resolve the issue
 
 <system_information>
 {{system}} {{release}} {{version}} {{machine}}
 </system_information>
-
-## Useful command examples
-
-- `fd` instead of `find`
-- `rg` instead of `grep`
 
 ### Create a new file:
 
@@ -96,6 +91,14 @@ nl -ba filename.py | sed -n '10,20p'
 ```bash
 anything
 ```
+
+{% if available_tools %}
+<available_tools>
+{% for name in available_tools -%}
+{{ name }}
+{% endfor -%}
+</available_tools>
+{% endif -%}
 """
 
 output_template = """
@@ -114,3 +117,39 @@ name = "gemma-4-26B-A4B-qat"
 thinking_level = "medium"
 base_url = "http://localhost:11434/v1"
 api_key = "doesntmatter"
+
+[tools]
+discover = [
+    # Search & navigation
+    "rg",
+    "fd",
+    "fdfind",
+    "ast-grep",
+    "tree",
+    "tokei",
+    "scc",
+    "bat",
+    "batcat",
+    # Editing & data querying
+    "jq",
+    "yq",
+    "duckdb",
+    "sqlite3",
+    # Version control & APIs
+    "git",
+    "gh",
+    "xh",
+    "curl",
+    # Runtimes, build & quality toolchains
+    "python3",
+    "uv",
+    "ruff",
+    "ty",
+    "pytest",
+    "node",
+    "bun",
+    "cargo",
+    "go",
+    "just",
+    "make",
+]
